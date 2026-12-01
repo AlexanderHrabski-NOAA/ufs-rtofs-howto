@@ -1,17 +1,19 @@
 experiment:
   net: gfs
-  mode: forecast-only
+  mode: cycled
   pslot: {{ 'pslot' | getenv }}
   app: S2S
   resdetatmos: 384
   resdetocean: 0.08
+  nens: 0
+  interval: 24
   start: cold
   comroot: {{ 'RUNDIR' | getenv }}/ufs-rtofs/COMROOT
   expdir: {{ 'RUNDIR' | getenv }}/ufs-rtofs/EXPDIR
   idate: 2026012700
-  edate: 2026012700
+  edate: 2026013000
   icsdir: /scratch4/NCEPDEV/marine/Alexander.Hrabski/IC/coupled-8km-ics
-  yaml: /scratch4/NCEPDEV/marine/Alexander.Hrabski/experiment_setup/forecast-only/marine3dvar.yaml
+  yaml: /scratch4/NCEPDEV/marine/Alexander.Hrabski/experiment_setup/cycled/cycled.defaults.yaml
 
 workflow:
   engine: rocoto

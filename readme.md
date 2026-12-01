@@ -24,11 +24,11 @@ git clone https://github.com/AlexanderHrabski-NOAA/ufs-rtofs-howto.git
 cd ufs-rtofs-howto
 ```
 
-Note the two global workflow configuration files `coupled.exp.yaml` and `marine3dvar.yaml` which will edited as part of this setup. In the next subsection, we'll cover how to install the global workflow. 
+Note the two global workflow configuration files `cycled/cycled.exp.yaml` and `cycled/cycled.defaults.yaml` which will edited as part of this setup. In the next subsection, we'll cover how to install the global workflow. 
 
 ### Global Workflow Setup
 
-The global workflow is configured via the two files `coupled.exp.yaml` and `marine3dvar.yaml`, and the former reference the latter. You'll need to edit the `coupled.exp.yaml` configuration so that `yaml: /path/to/marine3dvar.yaml`. Once this has been done, clone the following branch of Alex's fork of the global workflow _in a space large enough to store the GFS/GDAS executables_:
+The global workflow is configured via the two files `cycled/cycled.exp.yaml` and `cycled/cycled.defaults.yaml`, and the former reference the latter. You'll need to edit the `cycled.exp.yaml` configuration so that `yaml: /path/to/cycled.defaults.yaml`. Once this has been done, clone the following branch of Alex's fork of the global workflow _in a space large enough to store the GFS/GDAS executables_:
 
 ```bash
 git clone https://github.com/AlexanderHrabski-NOAA/global-workflow.git -b feature/highres_mom6cic6 --recurse-submodules -j 4
@@ -52,7 +52,7 @@ Run the overlay generator via `./create_fixdirs.py fixdirs.<machine>.yaml <dest>
 ./create_fixdirs.py fixdirs.<machine>.yaml .
 ```
 
-Once these directories are generated, you will need to provide their path in `marine3dvar.yaml`. The corresponding lines should read:
+Once these directories are generated, you will need to provide their path in `cycled.defaults.yaml`. The corresponding lines should read:
 
 ```yaml
 base:
@@ -64,7 +64,7 @@ base:
 
 ### IC setup
 
-Next, we will cover the setup of ICs for this workflow. Because this workflow hasn't been run to produce useable ICs for a warm start, we must construct ICs by hand. The experiment starts the atmosphere cold, from ICs converted with `chgres_cube`, while the ocean and ice warm start from restarts (this is why `coupled.exp.yaml` has `start: cold`). The global workflow already supports this mix: the start type only changes how FV3 starts, and the ocean and ice restarts are staged either way.
+Next, we will cover the setup of ICs for this workflow. Because this workflow hasn't been run to produce useable ICs for a warm start, we must construct ICs by hand. The experiment starts the atmosphere cold, from ICs converted with `chgres_cube`, while the ocean and ice warm start from restarts (this is why `cycled.exp.yaml` has `start: cold`). The global workflow already supports this mix: the start type only changes how FV3 starts, and the ocean and ice restarts are staged either way.
 
 There are many options for how to do this. Here, I'll outline the procedure I've used to create a suffeciently valid set of ICs such that the first half-cycle of the workflow runs to completion. While creating these ICs were necissary to ensure the workflow would run when a physically consistent set of ICs are provided, this procedure does not produce ICs suitable for science and should be replaced with a better one.
 
@@ -92,7 +92,7 @@ Finally, the mediator also has a warm start option, in which it reads a mediator
 
 The CATM atmospheric restarts can't be used as they are. Their land/sea mask follows the 25 km ocean (`C384.mx025_oro_data`), while this workflow uses the 8 km ocean (`C384.mx008_oro_data`). Along the coast, some cells gain land, or gain a water fraction, that the CATM run never computed a state for, and `global_cycle` aborts with `LAND FRAC AND SLMASK MISMATCH`. Instead, we convert the CATM restarts valid at 2026012700 with `chgres_cube` onto the 8 km run's orography and surface climatology. Its output follows the 8 km mask by construction. These are "cold start" files in FV3's sense, but the state is still the CATM run's: converted and simplified, not un-spun-up. The model rebuilds the physics and Noah-MP state it doesn't carry (aquifer, snow layers, canopy temperatures) during the first cycle.
 
-The namelist is `chgres_cube.nml`. It is set up for Ursa; the comment at its top lists the paths to change on GAEA C6. The tracer list must match the tracers in the CATM restarts, so check it first:
+There is one namelist per ocean resolution in `utils/chgres_config/`: `chgres_cube.mx008.nml` (the 8 km cycled and forecast-only cases, described above) and `chgres_cube.mx025.nml` (the GFSv17 0.25 degree forecast-only case). The mx025 one converts the CATM restarts onto the same grid and orography the CATM run used, so it only changes their format (restart to cold start) and not the land/sea mask. This lets the 0.25 degree case start its atmosphere the same way the 8 km case does. Both are set up for Ursa; the comment at its top lists the paths to change on GAEA C6. The tracer list must match the tracers in the CATM restarts, so check it first:
 
 ```bash
 ncdump -h /scratch4/NCEPDEV/marine/Alexander.Hrabski/IC/cp4.03-parallel-3dvar/gdas.20260126/18/model/atmos/restart/20260127.000000.fv_tracer.res.tile1.nc | grep float
@@ -103,27 +103,54 @@ ncdump -h /scratch4/NCEPDEV/marine/Alexander.Hrabski/IC/cp4.03-parallel-3dvar/gd
 ```bash
 mkdir -p /path/to/IC/chgres-c384-mx008
 cd /path/to/IC/chgres-c384-mx008
-cp /path/to/ufs-rtofs-howto/chgres_cube.nml fort.41
+cp /path/to/ufs-rtofs-howto/utils/chgres_config/chgres_cube.mx008.nml fort.41
 module use /path/to/global-workflow/sorc/ufs_utils.fd/modulefiles
 module load build.ursa.intelllvm
 sbatch -A marine-cpu -t 00:30:00 -N 2 --ntasks-per-node=24 -J chgres_c384 -o chgres.%j.log \
     --wrap "srun /path/to/global-workflow/exec/chgres_cube"
 ```
 
+For the 0.25 degree case, do the same in a separate directory (e.g. `chgres-c384-mx025`) with `chgres_cube.mx025.nml`.
+
 `chgres_cube` reads `fort.41` from the directory it runs in, and writes `gfs_ctrl.nc`, `out.atm.tile{1..6}.nc` and `out.sfc.tile{1..6}.nc` there. A successful run ends its log with `- DONE.` It also checks that the CATM restarts agree with the 25 km orography, and stops with `INCONSISTENT LAND/SEA MASK BETWEEN RESTART AND OROG FILES` if the input orography doesn't match them.
 
 #### Building the ICs
 
-The `create_ics.sh` script constructs the ICs directly from these sources according to the above description, linking the `chgres_cube` output into the IC tree under the names FV3 reads on a cold start. It can be called via:
+The `create_ics.sh` script constructs the ICs directly from these sources according to the above description, linking the `chgres_cube` output into the IC tree under the names FV3 reads on a cold start. Its first argument selects which experiment the tree is for:
+
+```
+./create_ics.sh <mode> <base_dir> <overlay_dir> <chgres_dir> [<source_dir>]
+```
+
+| mode | experiment | `<source_dir>` | `<chgres_dir>` from |
+|---|---|---|---|
+| `cycled` | `cycled/` | RTOFS restarts (required) | `chgres_cube.mx008.nml` |
+| `forecast-only` | `forecast-only/` | RTOFS restarts (required) | `chgres_cube.mx008.nml` |
+| `forecast-only-gfs-ocean` | `forecast-only-gfs-ocean/` | none (not accepted) | `chgres_cube.mx025.nml` |
+
+`<base_dir>` is the CATM tree (`cp4.03-parallel-3dvar`). The modes differ as follows:
+
+- **`cycled`**: the atmosphere goes under `gdas.20260127/00`, the CICE restart is staged as the marine analysis file, and zero MOM6 increments are generated (this is the slow step: they are ~24 GB each).
+- **`forecast-only`**: the atmosphere goes under `gfs.20260127/00`, since forecast-only runs as RUN=`gfs`. There is no analysis, so there are no zero increments and the CICE restart is staged as a plain restart. The MOM6 and CICE restarts are still staged under `gdas.20260126/18`, because the workflow reads the previous cycle's restarts from the `gdas` RUN even for a `gfs` forecast.
+- **`forecast-only-gfs-ocean`**: as `forecast-only`, but the 0.25 degree ocean and ice restarts come from `<base_dir>` as they are. The script stops with a listing if `<base_dir>` doesn't already hold them named for 00Z (`20260127.000000.MOM.res*.nc`, `20260127.000000.cice_model.res.nc`).
+
+In all modes the mediator restart is dropped so the mediator cold starts. Example for the 8 km forecast-only case:
 
 ```bash
 source /path/to/global-workflow/dev/ush/load_modules.sh
-./create_ics.sh /path/to/IC/rtofs.20251225 /path/to/IC/cp4.03-parallel-3dvar /path/to/IC/coupled-8km-ics \
-    /path/to/IC/chgres-c384-mx008
+./create_ics.sh forecast-only /path/to/IC/cp4.03-parallel-3dvar /path/to/IC/coupled-8km-ics-fcst \
+    /path/to/IC/chgres-c384-mx008 /path/to/IC/rtofs.20251225
 ```
 
-The IC tree links to the `chgres_cube` output, so keep that directory. At the start of the first forecast, the workflow's land check (`check_land_input_fields.py`, on by default) compares the converted `sfc_data` with the 8 km orography.
-Once this is generated, edit the `coupled.exp.yaml` configuration so that `icdir: /path/to/IC/coupled-8km-ics` points to your prepared initial conditions.
+and for the cycled case:
+
+```bash
+./create_ics.sh cycled /path/to/IC/cp4.03-parallel-3dvar /path/to/IC/coupled-8km-ics \
+    /path/to/IC/chgres-c384-mx008 /path/to/IC/rtofs.20251225
+```
+
+The IC tree links to the `chgres_cube` output, so keep that directory. At the start of the first forecast, the workflow's land check (`check_land_input_fields.py`, on by default) compares the converted `sfc_data` with the target orography.
+Once this is generated, edit the experiment yaml (`cycled.exp.yaml` or `forecast.exp.yaml`) so that `icsdir` points to your prepared initial conditions.
 
 ## Experiment Generation
 
@@ -141,7 +168,7 @@ export HPC_ACCOUNT=marine-cpu
 ```
 Note that these variables will need to be assigned before any call to `create_experiment.py` (i.e., once per session). The experiment can then be created via:
 ```
-/path/to/global-workflow/dev/workflow/create_experiment.py -y coupled.exp.yaml
+/path/to/global-workflow/dev/workflow/create_experiment.py -y cycled/cycled.exp.yaml
 ```
 
 ## Run the Experiment

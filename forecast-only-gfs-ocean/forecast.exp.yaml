@@ -1,0 +1,28 @@
+# Forecast-only version of cycled/cycled.exp.yaml: C384 atmosphere + GFSv17 0.25 degree MOM6/CICE6.
+#
+# One 'gfs' forecast per cycle, no DA. Forecast length (72 h) and other
+# settings live in forecast.defaults.yaml, not here.
+#
+# Needs RUNDIR, pslot and HPC_ACCOUNT exported: source sourceme.sh in this directory.
+experiment:
+  net: gfs
+  mode: forecast-only
+  pslot: {{ 'pslot' | getenv }}
+  app: S2S
+  resdetatmos: 384
+  resdetocean: 0.25
+  start: cold
+  idate: 2026012700
+  edate: 2026012700
+  comroot: {{ 'RUNDIR' | getenv }}/ufs-rtofs-fcst/COMROOT
+  expdir: {{ 'RUNDIR' | getenv }}/ufs-rtofs-fcst/EXPDIR
+  icsdir: /scratch4/NCEPDEV/marine/Alexander.Hrabski/IC/coupled-25km-ics-fcst
+  yaml: /scratch4/NCEPDEV/marine/Alexander.Hrabski/experiment_setup/forecast-only-gfs-ocean/forecast.defaults.yaml
+
+workflow:
+  engine: rocoto
+  rocoto:
+    maxtries: 2
+    cyclethrottle: 3
+    taskthrottle: 25
+    verbosity: 2

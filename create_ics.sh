@@ -1,29 +1,83 @@
 #!/bin/bash
 
+# Build an IC tree for one of the experiments in this repo.
+#
+#   create_ics.sh <mode> <base_dir> <overlay_dir> <chgres_dir> [<source_dir>]
+#
+# Modes (the experiment directory each tree is for):
+#   cycled                    cycled/  (0.08 deg ocean, marine DA on). Needs <source_dir>.
+#   forecast-only             forecast-only/  (0.08 deg ocean, single forecast, no DA).
+#                             Needs <source_dir>.
+#   forecast-only-gfs-ocean   forecast-only-gfs-ocean/  (GFSv17 0.25 deg ocean, single
+#                             forecast, no DA). Takes the ocean and ice from <base_dir>
+#                             as they are, so there is no <source_dir>.
+
 # Exit immediately if a command exits with a non-zero status
 set -e
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+UTILS_DIR="${SCRIPT_DIR}/utils"
+
+usage() {
+    cat <<EOF
+Usage: $0 <mode> <base_dir> <overlay_dir> <chgres_dir> [<source_dir>]
+
+  <mode>:        cycled | forecast-only | forecast-only-gfs-ocean
+  <base_dir>:    Directory providing the directory structure and analysis files
+                 (e.g., cp4.03-parallel-3dvar).
+  <overlay_dir>: New location. A mirror of <base_dir> is built here (directories recreated,
+                 files symlinked), then the files for <mode> are overlaid on top of it.
+  <chgres_dir>:  chgres_cube run directory holding gfs_ctrl.nc, out.atm.tile*.nc and
+                 out.sfc.tile*.nc (the atmosphere cold-start ICs, see readme.md). Run
+                 chgres_cube with utils/chgres_config/chgres_cube.mx008.nml for cycled and
+                 forecast-only, and chgres_cube.mx025.nml for forecast-only-gfs-ocean.
+  <source_dir>:  RTOFS directory holding the 0.08 deg ocean/ice restarts (e.g.,
+                 /path/to/rtofs.20251225). Required for cycled and forecast-only; not
+                 used (and not accepted) for forecast-only-gfs-ocean.
+EOF
+}
+
 # 1. Validate arguments
-if [ "$#" -ne 4 ]; then
-    echo "Usage: $0 <source_dir> <base_dir> <overlay_dir> <chgres_dir>"
-    echo "  <source_dir>:  RTOFS directory holding the correct restarts (e.g., /path/to/rtofs.20251225)."
-    echo "  <base_dir>:    Directory providing the directory structure and analysis files"
-    echo "                 (e.g., cp4.03-parallel-3dvar)."
-    echo "  <overlay_dir>: New location. A mirror of <base_dir> is built here (directories recreated,"
-    echo "                 files symlinked), then files from <source_dir> are overlaid on top of it."
-    echo "  <chgres_dir>:  chgres_cube run directory holding gfs_ctrl.nc, out.atm.tile*.nc and"
-    echo "                 out.sfc.tile*.nc (the atmosphere cold-start ICs, see readme.md)."
+if [ "$#" -lt 4 ]; then
+    usage
     exit 1
 fi
 
-SOURCE_DIR="$1"
+MODE="$1"
 BASE_DIR="$2"
 OVERLAY_DIR="$3"
 CHGRES_DIR="$4"
+SOURCE_DIR="${5:-}"
+
+case "$MODE" in
+    cycled|forecast-only)
+        if [ "$#" -ne 5 ]; then
+            echo "Error: mode '$MODE' needs a <source_dir> (the RTOFS restarts)."
+            usage
+            exit 1
+        fi
+        ;;
+    forecast-only-gfs-ocean)
+        if [ "$#" -ne 4 ]; then
+            echo "Error: mode '$MODE' takes no <source_dir>; it uses the ocean and ice in <base_dir>."
+            usage
+            exit 1
+        fi
+        ;;
+    *)
+        echo "Error: unknown mode '$MODE'."
+        usage
+        exit 1
+        ;;
+esac
 
 # 2. Verify the input directories exist
-if [ ! -d "$SOURCE_DIR" ] || [ ! -d "$BASE_DIR" ]; then
-    echo "Error: Both <source_dir> and <base_dir> must exist."
+if [ ! -d "$BASE_DIR" ]; then
+    echo "Error: <base_dir> '$BASE_DIR' must exist."
+    exit 1
+fi
+if [ -n "$SOURCE_DIR" ] && [ ! -d "$SOURCE_DIR" ]; then
+    echo "Error: <source_dir> '$SOURCE_DIR' must exist."
     exit 1
 fi
 if [ ! -f "$CHGRES_DIR/gfs_ctrl.nc" ]; then
@@ -31,11 +85,36 @@ if [ ! -f "$CHGRES_DIR/gfs_ctrl.nc" ]; then
     exit 1
 fi
 
-SOURCE_DIR="$(realpath "$SOURCE_DIR")"
 BASE_DIR="$(realpath "$BASE_DIR")"
 CHGRES_DIR="$(realpath "$CHGRES_DIR")"
+if [ -n "$SOURCE_DIR" ]; then
+    SOURCE_DIR="$(realpath "$SOURCE_DIR")"
+fi
 
-# 3. Helper functions
+# 3. Cycle layout
+#
+# The experiments start cold at 2026012700 with no IAU, so the model starts at the cycle
+# time and the ocean and ice files are named for 00Z, not for the 21Z start of an IAU
+# window. The restarts are staged from the previous cycle (18Z) of the "gdas" RUN in every
+# mode: the workflow looks there even for a forecast-only "gfs" run.
+#
+# The atmosphere cold-start files are staged from the current cycle, under the RUN the
+# experiment runs: "gdas" for the cycled first half-cycle, "gfs" for forecast-only.
+CYCLE_YMD="20260127"
+PREV_CYCLE_YMD="20260126"
+PREV_CYCLE_HH="18"
+
+PREV_RESTART_DIR="gdas.${PREV_CYCLE_YMD}/${PREV_CYCLE_HH}/model"
+OCEAN_RESTART_DIR="${PREV_RESTART_DIR}/ocean/restart"
+ICE_RESTART_DIR="${PREV_RESTART_DIR}/ice/restart"
+
+if [ "$MODE" = "cycled" ]; then
+    ATM_INPUT_OVERLAY="gdas.${CYCLE_YMD}/00/model/atmos/input"
+else
+    ATM_INPUT_OVERLAY="gfs.${CYCLE_YMD}/00/model/atmos/input"
+fi
+
+# 4. Helper functions
 
 # Mirror <base_dir> into <overlay_dir>: directories are recreated, every file is symlinked.
 mirror_base() {
@@ -111,8 +190,7 @@ link_chgres() {
 }
 
 # Remove every mediator restart the base mirror linked into the overlay, so the UFS
-# driver finds no usable mediator restart and cold starts. The source mediator is
-# re-staged (disabled, under the base's name) just below.
+# driver finds no usable mediator restart and cold starts.
 drop_mirrored_med_restarts() {
     local link
     while IFS= read -r -d '' link; do
@@ -121,72 +199,118 @@ drop_mirrored_med_restarts() {
     done < <(find "$OVERLAY_DIR" -path '*/model/med/restart/*.ufs.cpld.cpl.r.nc' -print0)
 }
 
-echo "Starting IC overlay construction..."
-echo "Source (correct restarts): $SOURCE_DIR"
-echo "Base   (structure + anl) : $BASE_DIR"
-echo "Overlay (built here)     : $OVERLAY_DIR"
-echo "chgres (atm cold start)  : $CHGRES_DIR"
+# Link the chgres_cube output into the atmosphere input directory under the names FV3
+# reads on a cold start. chgres_cube converted the CATM restarts valid at 00Z, so the
+# state is the CATM run's; the base's warm atmosphere restarts stay in the mirror, but a
+# cold start never stages them.
+stage_atmosphere_cold_start() {
+    link_chgres "gfs_ctrl.nc" "${ATM_INPUT_OVERLAY}/gfs_ctrl.nc"
+    for tile in {1..6}; do
+        link_chgres "out.atm.tile${tile}.nc" "${ATM_INPUT_OVERLAY}/gfs_data.tile${tile}.nc"
+        link_chgres "out.sfc.tile${tile}.nc" "${ATM_INPUT_OVERLAY}/sfc_data.tile${tile}.nc"
+    done
+}
+
+# Link the 0.08 deg MOM6 restarts from the RTOFS source into the previous cycle's ocean
+# restart directory, named for the 00Z start.
+stage_mom6_from_source() {
+    replace_link "RESTART/20251229.000000.MOM.res.nc" "${OCEAN_RESTART_DIR}/${CYCLE_YMD}.000000.MOM.res.nc"
+    # Loop dynamically through MOM files 1 to 16
+    for i in {1..16}; do
+        replace_link "RESTART/20251229.000000.MOM.res_${i}.nc" "${OCEAN_RESTART_DIR}/${CYCLE_YMD}.000000.MOM.res_${i}.nc"
+    done
+}
+
+# Fail early if the base does not already hold the 00Z-named ocean and ice restarts the
+# workflow will stage. Only used when they come from the base rather than a source.
+require_base_ocean_ice() {
+    local missing=0 f
+    local required=(
+        "${OCEAN_RESTART_DIR}/${CYCLE_YMD}.000000.MOM.res.nc"
+        "${ICE_RESTART_DIR}/${CYCLE_YMD}.000000.cice_model.res.nc"
+    )
+    for f in "${required[@]}"; do
+        if [ ! -e "${OVERLAY_DIR}/${f}" ]; then
+            echo "Error: the base holds no '$f'."
+            missing=1
+        fi
+    done
+    if [ "$missing" -ne 0 ]; then
+        echo "The ocean and ice restarts must be named for the 00Z start. What the base has:"
+        ls "${BASE_DIR}/${OCEAN_RESTART_DIR}" "${BASE_DIR}/${ICE_RESTART_DIR}" 2>&1 | sed 's/^/    /'
+        exit 1
+    fi
+}
+
+echo "Starting IC overlay construction for mode: $MODE"
+echo "Base   (structure + restarts): $BASE_DIR"
+echo "Overlay (built here)         : $OVERLAY_DIR"
+echo "chgres (atm cold start)      : $CHGRES_DIR"
+if [ -n "$SOURCE_DIR" ]; then
+    echo "Source (0.08 deg restarts)   : $SOURCE_DIR"
+fi
 echo "----------------------------------------"
 
-# The atmosphere cold starts, so the first cycle (2026012700) has no IAU and the model
-# starts at the cycle time. The ocean and ice files are therefore named for 00Z, not
-# for the 21Z start of an IAU window.
-
-# --- A. Build the mirror of the base ---
+# --- A. Build the mirror of the base (all modes) ---
 mirror_base
 echo "----------------------------------------"
 
-# --- B. CICE restart handling ---
-# The CICE restart is copied (not linked) from the source into the overlay so that an
-# untouched original is preserved in the source. With marine DA on, the forecast reads
-# the analysis file; the restart name points at the same copy. On a cold start CICE
-# runs with runtype = 'initial' and use_restart_time = .false., so the date embedded in
-# the file is ignored and no longer needs fixing.
-CICE_RESTART_SRC="RESTART/iced.2025-12-25-00000.nc"
-CICE_RESTART_OVERLAY="gdas.20260127/00/analysis/ice/20260127.000000.analysis.cice_model.res.nc"
-
-copy_from_source "$CICE_RESTART_SRC" "$CICE_RESTART_OVERLAY"
-link_within_overlay "$CICE_RESTART_OVERLAY" "gdas.20260126/18/model/ice/restart/20260127.000000.cice_model.res.nc"
-
-# --- C. Mediator file ---
-# Neither source holds a usable mediator restart (the DATM one lacks coupling
-# fields, the CATM one is too coarse), so the mediator must cold start. Drop the
-# mediator restarts the base carried, then link the source (DATM) mediator under
-# the 18Z cycle's name -- same name as in the base, up to a .exclude suffix that
-# keeps the driver from picking it up while leaving the intended file identifiable.
+# --- B. Mediator (all modes) ---
+# The mediator cold starts: with start: cold the workflow does not stage a mediator
+# restart, and the 0.08 deg sources do not hold a usable one anyway (the DATM one lacks
+# coupling fields, the CATM one is too coarse). Drop the ones the base carried so the
+# 0.25 deg case cold starts its mediator too, for consistency with the 0.08 deg cases.
 drop_mirrored_med_restarts
-replace_link "RESTART/datm.gfs.cpl.r.2025-12-25-00000.nc" \
-    "gdas.20260126/18/model/med/restart/20260127.000000.ufs.cpld.cpl.r.nc.exclude"
-
-# --- D. MOM6 Ocean Files ---
-# Base MOM file
-replace_link "RESTART/20251229.000000.MOM.res.nc" "gdas.20260126/18/model/ocean/restart/20260127.000000.MOM.res.nc"
-
-# Loop dynamically through MOM files 1 to 16
-for i in {1..16}; do
-    replace_link "RESTART/20251229.000000.MOM.res_${i}.nc" "gdas.20260126/18/model/ocean/restart/20260127.000000.MOM.res_${i}.nc"
-done
-
-# --- E. Atmosphere cold-start files ---
-# chgres_cube converted the CATM restarts valid at 00Z onto the 8 km run's orography, so
-# its sfc_data already follows the 8 km land/sea mask. The base's warm atmosphere
-# restarts stay in the mirror, but a cold start never stages them.
-ATM_INPUT_OVERLAY="gdas.20260127/00/model/atmos/input"
-link_chgres "gfs_ctrl.nc" "${ATM_INPUT_OVERLAY}/gfs_ctrl.nc"
-for tile in {1..6}; do
-    link_chgres "out.atm.tile${tile}.nc" "${ATM_INPUT_OVERLAY}/gfs_data.tile${tile}.nc"
-    link_chgres "out.sfc.tile${tile}.nc" "${ATM_INPUT_OVERLAY}/sfc_data.tile${tile}.nc"
-done
-
+if [ -n "$SOURCE_DIR" ]; then
+    # Keep the source (DATM) mediator restart identifiable under the base's name, up to a
+    # .exclude suffix that stops the driver from picking it up.
+    replace_link "RESTART/datm.gfs.cpl.r.2025-12-25-00000.nc" \
+        "${PREV_RESTART_DIR}/med/restart/${CYCLE_YMD}.000000.ufs.cpld.cpl.r.nc.exclude"
+fi
 echo "----------------------------------------"
 
-echo "Generating zero MOM6 increment (into the overlay)..."
-# If the mirror linked an increment back to the base, drop the link first so the
-# generator writes a real file in the overlay instead of clobbering the base original.
-rm -f "${OVERLAY_DIR}/gdas.20260126/18/analysis/ocean/gdas.t18z.mom6_increment.i006.nc"
-rm -f "${OVERLAY_DIR}/gdas.20260127/00/analysis/ocean/gdas.t00z.mom6_increment.i006.nc"
-./generate_zero_inc.py "${OVERLAY_DIR}/gdas.20260126/18/analysis/ocean/" "18"
-./generate_zero_inc.py "${OVERLAY_DIR}/gdas.20260127/00/analysis/ocean" "00"
+# --- C. Ocean and ice ---
+case "$MODE" in
+    cycled)
+        # The CICE restart is copied (not linked) from the source into the overlay so that
+        # an untouched original is preserved in the source. With marine DA on, the forecast
+        # reads the analysis file; the restart name points at the same copy. On a cold start
+        # CICE runs with runtype = 'initial' and use_restart_time = .false., so the date
+        # embedded in the file is ignored.
+        CICE_RESTART_SRC="RESTART/iced.2025-12-25-00000.nc"
+        CICE_RESTART_ANALYSIS="gdas.${CYCLE_YMD}/00/analysis/ice/${CYCLE_YMD}.000000.analysis.cice_model.res.nc"
+        copy_from_source "$CICE_RESTART_SRC" "$CICE_RESTART_ANALYSIS"
+        link_within_overlay "$CICE_RESTART_ANALYSIS" "${ICE_RESTART_DIR}/${CYCLE_YMD}.000000.cice_model.res.nc"
+        stage_mom6_from_source
+        ;;
+    forecast-only)
+        # No marine DA, so there is no analysis file: the forecast reads the restart
+        # itself. The copy keeps the source original untouched, as above.
+        copy_from_source "RESTART/iced.2025-12-25-00000.nc" "${ICE_RESTART_DIR}/${CYCLE_YMD}.000000.cice_model.res.nc"
+        stage_mom6_from_source
+        ;;
+    forecast-only-gfs-ocean)
+        # The ocean and ice are the GFSv17 0.25 deg restarts already in the base mirror.
+        require_base_ocean_ice
+        ;;
+esac
+echo "----------------------------------------"
 
+# --- D. Atmosphere cold-start files (all modes) ---
+stage_atmosphere_cold_start
+echo "----------------------------------------"
+
+# --- E. MOM6 increment (cycled only) ---
+# Only the cycled experiment runs marine DA, so only it reads an increment. We take the
+# increment to be zero and construct a zero increment file for MOM6 to read.
+if [ "$MODE" = "cycled" ]; then
+    echo "Generating zero MOM6 increment (into the overlay)..."
+    # If the mirror linked an increment back to the base, drop the link first so the
+    # generator writes a real file in the overlay instead of clobbering the base original.
+    rm -f "${OVERLAY_DIR}/gdas.${PREV_CYCLE_YMD}/18/analysis/ocean/gdas.t18z.mom6_increment.i006.nc"
+    rm -f "${OVERLAY_DIR}/gdas.${CYCLE_YMD}/00/analysis/ocean/gdas.t00z.mom6_increment.i006.nc"
+    "${UTILS_DIR}/generate_zero_inc.py" "${OVERLAY_DIR}/gdas.${PREV_CYCLE_YMD}/18/analysis/ocean/" "18"
+    "${UTILS_DIR}/generate_zero_inc.py" "${OVERLAY_DIR}/gdas.${CYCLE_YMD}/00/analysis/ocean" "00"
+fi
 
 echo "Done!"

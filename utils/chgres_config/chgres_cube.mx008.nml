@@ -1,6 +1,8 @@
-! chgres_cube namelist: converts the CATM (25 km ocean) warm restarts valid at
-! 2026-01-27 00Z into cold-start ICs on the 8 km ocean's orography. Copy it to
-! fort.41 in an empty run directory; see "IC setup" in readme.md.
+! chgres_cube namelist for the 8 km ocean (mx008) cases (cycled and forecast-only):
+! converts the CATM (25 km ocean) warm restarts valid at 2026-01-27 00Z into
+! cold-start ICs on the 8 km ocean's orography. Copy it to fort.41 in an empty run
+! directory; see "IC setup" in readme.md. The 25 km counterpart is
+! chgres_cube.mx025.nml.
 !
 ! Paths are for Ursa. On GAEA C6, replace
 !   /scratch3/NCEPDEV/global/role.glopara/fix
@@ -19,7 +21,7 @@
   sfc_files_input_grid="20260127.000000.sfc_data.tile1.nc","20260127.000000.sfc_data.tile2.nc","20260127.000000.sfc_data.tile3.nc","20260127.000000.sfc_data.tile4.nc","20260127.000000.sfc_data.tile5.nc","20260127.000000.sfc_data.tile6.nc"
 
   ! Target: the 8 km run's grid, orography and surface climatology (the same files
-  ! marine3dvar.yaml adds to the fix tree), on the model's 128 levels
+  ! cycled.defaults.yaml adds to the fix tree), on the model's 128 levels
   mosaic_file_target_grid="/scratch4/NCEPDEV/marine/Alexander.Hrabski/FIX_highres_mom6_cic6/OROG/C384/C384_mosaic.nc"
   orog_dir_target_grid="/scratch4/NCEPDEV/marine/Alexander.Hrabski/FIX_highres_mom6_cic6/OROG/C384"
   orog_files_target_grid="C384.mx008_oro_data.tile1.nc","C384.mx008_oro_data.tile2.nc","C384.mx008_oro_data.tile3.nc","C384.mx008_oro_data.tile4.nc","C384.mx008_oro_data.tile5.nc","C384.mx008_oro_data.tile6.nc"

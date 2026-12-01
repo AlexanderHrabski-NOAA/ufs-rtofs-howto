@@ -1,0 +1,12 @@
+defaults:
+  !INC {{ HOMEglobal }}/dev/parm/config/gfs/yaml/defaults.yaml
+
+base:
+  FHMAX_GFS: 72                             # 72 h forecast; output frequencies left at defaults
+  DO_METP: "NO"
+  DO_FIT2OBS: "NO"
+  DO_VERFOZN: "NO"
+  DO_VERFRAD: "NO"
+
+fcst:
+  esmf_profile: ".true."                    # ESMF runtime profile summary, for profiling
