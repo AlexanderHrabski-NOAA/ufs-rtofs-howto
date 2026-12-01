@@ -19,7 +19,7 @@ base:
   DO_FIT2OBS: "YES"
   DO_VERFOZN: "YES"
   DO_VERFRAD: "YES"
-  FHMAX_GFS: 240
+  FHMAX_GFS: 48
 
 fix_files:
   replace:                                  # already in the fix tree; regenerated C384 grid
@@ -61,3 +61,6 @@ marineanl:
   SOCA_ANL_GEOM: "${FIXglobal}/gdas/soca/720x540x41/soca"
   SOCA_OBS_LIST: {{ HOMEglobal }}/parm/gdas/marine/obs/obs_list_gfsv17.yaml.j2
   SOCA_NINNER: 100
+
+fcst:
+  esmf_profile: ".true."
