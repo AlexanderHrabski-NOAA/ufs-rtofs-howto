@@ -10,7 +10,7 @@
 #                             Needs <source_dir>.
 #   forecast-only-gfs-ocean   forecast-only-gfs-ocean/  (GFSv17 0.25 deg ocean, single
 #                             forecast, no DA). Takes the ocean and ice from <base_dir>
-#                             as they are, so there is no <source_dir>.
+#                             (relabeled from 21Z to 00Z), so there is no <source_dir>.
 
 # Exit immediately if a command exits with a non-zero status
 set -e
@@ -221,25 +221,44 @@ stage_mom6_from_source() {
     done
 }
 
-# Fail early if the base does not already hold the 00Z-named ocean and ice restarts the
-# workflow will stage. Only used when they come from the base rather than a source.
-require_base_ocean_ice() {
-    local missing=0 f
-    local required=(
-        "${OCEAN_RESTART_DIR}/${CYCLE_YMD}.000000.MOM.res.nc"
-        "${ICE_RESTART_DIR}/${CYCLE_YMD}.000000.cice_model.res.nc"
-    )
-    for f in "${required[@]}"; do
-        if [ ! -e "${OVERLAY_DIR}/${f}" ]; then
-            echo "Error: the base holds no '$f'."
-            missing=1
-        fi
-    done
-    if [ "$missing" -ne 0 ]; then
-        echo "The ocean and ice restarts must be named for the 00Z start. What the base has:"
-        ls "${BASE_DIR}/${OCEAN_RESTART_DIR}" "${BASE_DIR}/${ICE_RESTART_DIR}" 2>&1 | sed 's/^/    /'
+# Stage the 0.25 deg ocean and ice from <base_dir> under the 00Z names the workflow reads.
+#
+# The base is a cycled run with IAU, so its model restarts are valid at 21Z, the start of
+# the IAU window, not at the 00Z cycle time:
+#   ocean: gdas.<prev>/18/model/ocean/restart/<prev>.210000.MOM.res{,_1,_2,_3}.nc
+#   ice:   gdas.<cycle>/00/analysis/ice/<prev>.210000.analysis.cice_model.res.nc
+# The 18Z cycle's forecast kept no CICE restart, so the ice is the 00Z cycle's analysis at
+# that same 21Z time (the DA increment is already applied to it). The workflow reads
+# <cycle>.000000 names, so link the 21Z files under those. The model state is therefore
+# 3 h older than the 00Z atmosphere; MOM6 only warns about the date (it is not fatal when
+# FATAL_INCONSISTENT_RESTART_TIME is False, the default), and CICE ignores the embedded
+# date on a cold start.
+BASE_RESTART_TIME="${PREV_CYCLE_YMD}.210000"
+BASE_ICE_ANALYSIS="gdas.${CYCLE_YMD}/00/analysis/ice/${BASE_RESTART_TIME}.analysis.cice_model.res.nc"
+
+# Link a file that already exists in the overlay mirror (i.e. in the base) under a new name,
+# or stop with a listing of the directory it should have been in.
+# Usage: link_base_file "overlay_target_relative_path" "overlay_link_relative_path"
+link_base_file() {
+    if [ ! -e "${OVERLAY_DIR}/$1" ]; then
+        echo "Error: the base holds no '$1'."
+        echo "What is in $(dirname "$1"):"
+        ls "${BASE_DIR}/$(dirname "$1")" 2>&1 | sed 's/^/    /'
         exit 1
     fi
+    link_within_overlay "$1" "$2"
+}
+
+stage_ocean_ice_from_base() {
+    link_base_file "${OCEAN_RESTART_DIR}/${BASE_RESTART_TIME}.MOM.res.nc" \
+                   "${OCEAN_RESTART_DIR}/${CYCLE_YMD}.000000.MOM.res.nc"
+    # The 0.25 deg workflow staging expects exactly MOM.res_1 .. MOM.res_3
+    for i in 1 2 3; do
+        link_base_file "${OCEAN_RESTART_DIR}/${BASE_RESTART_TIME}.MOM.res_${i}.nc" \
+                       "${OCEAN_RESTART_DIR}/${CYCLE_YMD}.000000.MOM.res_${i}.nc"
+    done
+    link_base_file "$BASE_ICE_ANALYSIS" \
+                   "${ICE_RESTART_DIR}/${CYCLE_YMD}.000000.cice_model.res.nc"
 }
 
 echo "Starting IC overlay construction for mode: $MODE"
@@ -290,8 +309,9 @@ case "$MODE" in
         stage_mom6_from_source
         ;;
     forecast-only-gfs-ocean)
-        # The ocean and ice are the GFSv17 0.25 deg restarts already in the base mirror.
-        require_base_ocean_ice
+        # The ocean and ice are the GFSv17 0.25 deg restarts already in the base mirror,
+        # relabeled from their 21Z valid time to the 00Z names the workflow reads.
+        stage_ocean_ice_from_base
         ;;
 esac
 echo "----------------------------------------"
