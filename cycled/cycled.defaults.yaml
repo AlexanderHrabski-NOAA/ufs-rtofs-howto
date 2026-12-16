@@ -44,6 +44,7 @@ fix_files:
 ocn:
   MOM6_INPUT_TEMPLATE: {{ HOMEglobal }}/../experiment_setup/MOM6/MOM_input_008.IN
   MOM6_DATA_TABLE_TEMPLATE: {{ HOMEglobal }}/../experiment_setup/MOM6/MOM6_data_table.IN
+  MOM6_LAYOUT_FILE: {{ HOMEglobal }}/../experiment_setup/MOM6/MOM_layout
 
 ice:
   CICE_TEMPLATE: {{ HOMEglobal }}/../experiment_setup/CICE6/ice_in.IN

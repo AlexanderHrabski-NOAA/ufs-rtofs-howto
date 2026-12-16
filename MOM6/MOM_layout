@@ -1,0 +1,2 @@
+! IO layout for the 0.08 deg MOM6 (from RTOFS_GLO parm/MOM_layout). LAYOUT is omitted: MOM6 derives it from ntasks_mom6, which varies by RUN.
+IO_LAYOUT = 4,4
